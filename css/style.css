@@ -478,7 +478,6 @@ html[data-theme="dark"] .ic-sun { display: block; }
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
-}
 
 /* ── Просмотр новости (sheet, без ухода с сайта) ───────── */
 
