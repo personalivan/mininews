@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MiniNews — новости по темам</title>
+  <meta name="description" content="Свежие новости по темам: главное, Россия, мир, бизнес, технологии, спорт, наука, культура.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MiniNews">
+  <script>
+    // Тема применяется до отрисовки, чтобы не мигало.
+    (function () {
+      try {
+        var t = (localStorage.getItem("ms-theme") || "light").replace(/"/g, "");
+        if (t !== "dark") t = "light";
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* нет localStorage — остаёмся в светлой теме */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <header class="appbar">
+    <div class="appbar-row">
+      <h1 class="logo">Mini<span>News</span></h1>
+      <div class="appbar-actions">
+        <button id="btn-theme" class="icon-btn" type="button" title="Сменить тему" aria-label="Сменить тему">
+          <svg class="ic ic-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="ic ic-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+        <button id="btn-refresh" class="icon-btn" type="button" title="Обновить" aria-label="Обновить">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button id="btn-settings" class="icon-btn" type="button" title="Настройки" aria-label="Настройки">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="filters">
+      <div class="dd" id="dd-cat">
+        <button type="button" class="dd-btn" id="cat-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="dd-lbl" id="cat-label">Главное</span>
+          <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="dd-menu" id="cat-menu" role="listbox" hidden></div>
+      </div>
+      <div class="dd" id="dd-src">
+        <button type="button" class="dd-btn" id="src-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="dd-lbl" id="src-label">Все источники</span>
+          <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="dd-menu" id="src-menu" role="listbox" hidden></div>
+      </div>
+      <div class="dd" id="dd-day">
+        <button type="button" class="dd-btn" id="day-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="dd-lbl" id="day-label">Сегодня</span>
+          <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="dd-menu" id="day-menu" role="listbox" hidden></div>
+      </div>
+    </div>
+  </header>
+
+  <main id="list" class="list"></main>
+
+  <!-- Просмотр новости внутри приложения (без перехода на сайт) -->
+  <div id="detail" class="detail" hidden>
+    <div class="detail-backdrop" data-close></div>
+    <div class="detail-sheet" role="dialog" aria-modal="true" aria-label="Новость">
+      <button class="icon-btn detail-close" type="button" data-close aria-label="Закрыть">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="detail-scroll">
+        <div class="detail-img" id="detail-img"></div>
+        <div class="detail-body">
+          <div class="detail-meta"><span class="detail-src" id="detail-src"></span><span id="detail-time"></span></div>
+          <h2 class="detail-title" id="detail-title"></h2>
+          <p class="detail-desc" id="detail-desc"></p>
+          <div class="detail-text" id="detail-text"></div>
+          <div class="detail-state" id="detail-state"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Настройки -->
+  <div id="settings" class="detail" hidden>
+    <div class="detail-backdrop" data-close></div>
+    <div class="detail-sheet" role="dialog" aria-modal="true" aria-label="Настройки">
+      <button class="icon-btn detail-close" type="button" data-close aria-label="Закрыть">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="detail-scroll">
+        <div class="set-body">
+          <h2 class="set-title">Настройки</h2>
+          <div class="set-section">Автообновление новостей</div>
+          <div class="set-field">
+            <div class="dd" id="dd-auto">
+              <button type="button" class="dd-btn dd-btn--auto" id="auto-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="dd-lbl" id="auto-label">Выключено</span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" id="auto-menu" role="listbox" hidden></div>
+            </div>
+          </div>
+          <div class="set-section set-section-gap">Вид списка</div>
+          <div class="set-field">
+            <label class="set-row"><span class="set-name">Компактный режим</span>
+              <span class="switch"><input type="checkbox" id="compact-toggle" aria-label="Компактный режим списка"><i></i></span></label>
+          </div>
+          <div class="set-section set-section-gap">Источники новостей</div>
+          <div id="src-opts" class="set-field set-toggles"></div>
+          <div class="set-section set-section-gap">Хранение новостей</div>
+          <div class="set-field">
+            <input type="number" id="keep-input" class="set-input" min="1" max="14" step="1"
+                   inputmode="numeric" aria-label="Сколько дней хранить новости">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Прогресс загрузки новостей -->
+  <div class="progress" id="progress" hidden><div class="progress-fill" id="progress-fill"></div></div>
+
+  <footer class="toast"><span id="status">Загрузка&hellip;</span></footer>
+
+  <!-- Firebase compat SDK (как в MiniChat): анонимный вход + Firestore как общий кэш новостей -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="./js/firebase-config.js"></script>
+  <script src="./js/feeds.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

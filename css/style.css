@@ -1,0 +1,886 @@
+/* MiniNews — единый файл стилей, светлая/тёмная тема через data-theme.
+   Дизайн в духе Pinterest: masonry-сетка карточек, крупные радиусы,
+   pill-кнопки, плавающие тосты, sheet-просмотр новости. */
+
+:root {
+  --bg: #ffffff;
+  --card: #f6f6f6;
+  --text: #111111;
+  --muted: #767676;
+  --primary: #1a73e8;
+  --accent: #111111;          /* активный чип — как у Pinterest, чёрный */
+  --accent-contrast: #ffffff;
+  --chip-bg: #efefef;
+  --chip-text: #333333;
+  --divider: rgba(0, 0, 0, 0.08);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --img-bg: #e9e9e9;
+  --toast-bg: #111111;
+  --toast-text: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] {
+  --bg: #101010;
+  --card: #1c1c1e;
+  --text: #f1f1f1;
+  --muted: #9d9d9f;
+  --primary: #8ab4f8;
+  --accent: #f1f1f1;
+  --accent-contrast: #101010;
+  --chip-bg: #26262a;
+  --chip-text: #d5d5d7;
+  --divider: rgba(255, 255, 255, 0.10);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --img-bg: #2a2a2e;
+  --toast-bg: #f1f1f1;
+  --toast-text: #101010;
+  --overlay: rgba(0, 0, 0, 0.6);
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.locked { overflow: hidden; }
+
+/* ── Шапка ─────────────────────────────────────────────── */
+
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  -webkit-backdrop-filter: saturate(1.2) blur(12px);
+  backdrop-filter: saturate(1.2) blur(12px);
+  padding-top: env(safe-area-inset-top);
+}
+
+.appbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 2px;
+}
+
+.logo {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.logo span { color: var(--primary); }
+
+.appbar-actions { display: flex; gap: 2px; }
+
+/* ── Иконки (инлайн-SVG, 24px сетка) ───────────────────── */
+
+.icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icon-btn:active { background: var(--chip-bg); }
+
+.icon-btn .ic { width: 22px; height: 22px; }
+
+.icon-btn.spin .ic { animation: spin 0.9s linear infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Тема: показываем иконку того, на что переключим */
+.ic-moon { display: block; }
+.ic-sun { display: none; }
+
+html[data-theme="dark"] .ic-moon { display: none; }
+html[data-theme="dark"] .ic-sun { display: block; }
+
+/* ── Фильтры: два кастомных выпадающих списка рядом ────── */
+
+.filters {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px 12px;
+}
+
+.dd {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dd-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: none;
+  border-radius: 14px;
+  background: var(--chip-bg);
+  color: var(--chip-text);
+  font-size: 13.5px;
+  font-weight: 650;
+  font-family: inherit;
+  padding: 11px 12px 11px 13px;
+  cursor: pointer;
+  outline: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+.dd.open .dd-btn {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow);
+}
+
+.dd-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-chev {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  opacity: 0.7;
+  transition: transform 0.18s;
+}
+
+.dd.open .dd-chev { transform: rotate(180deg); }
+
+.dd-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;          /* меню шире кнопки — текст не режется */
+  min-width: 100%;
+  max-width: min(240px, calc(100vw - 24px));
+  z-index: 40;
+  background: var(--bg);
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--divider);
+  padding: 6px;
+  max-height: 62vh;
+  overflow-y: auto;
+  overflow-x: hidden;          /* горизонтальной прокрутки нет */
+  -webkit-overflow-scrolling: touch;
+  animation: dd-in 0.16s ease-out;
+}
+
+/* Последнее меню выравниваем по правому краю кнопки — не выходит за экран */
+.dd:last-child .dd-menu { left: auto; right: 0; }
+
+@keyframes dd-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+
+.dd-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+  font-family: inherit;
+  padding: 11px 12px;
+  border-radius: 11px;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+  white-space: normal;   /* длинные пункты переносятся, а не скроллятся */
+  overflow-wrap: break-word;
+}
+
+.dd-opt:active { background: var(--chip-bg); }
+
+.dd-opt.active { font-weight: 700; }
+
+.dd-opt .ck {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--primary);
+  visibility: hidden;
+}
+
+.dd-opt.active .ck { visibility: visible; }
+
+/* Кастомный список в настройках: прозрачная кнопка внутри карточки поля */
+.dd-btn--auto {
+  background: transparent;
+  color: var(--text);
+  border-radius: 12px;
+  font-size: 15px;
+  padding: 12px 4px;
+}
+
+.dd.open .dd-btn--auto {
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* ── Лента: сетка одинаковых карточек ──────────────────── */
+
+.day-head {
+  grid-column: 1 / -1;
+  margin: 4px 4px 0;
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+}
+
+.list {
+  max-width: 760px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  padding: 0 12px calc(28px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 359px) {
+  .list { grid-template-columns: 1fr; }
+}
+
+@media (min-width: 640px) {
+  .list { grid-template-columns: repeat(3, 1fr); }
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  background: var(--card);
+  border-radius: 18px;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.12s;
+}
+
+.card:active { transform: scale(0.98); }
+
+.card-img {
+  width: 100%;
+  height: 120px;
+  flex: 0 0 auto;
+  background: var(--img-bg);
+  overflow: hidden;
+}
+
+.card-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.card-img.hidden { display: none; }
+
+/* Плейсхолдер вместо отсутствующей картинки — фиксированная верстка карточек */
+.card-img--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-img--empty::before {
+  content: "";
+  width: 30px;
+  height: 30px;
+  opacity: 0.35;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='8.5' cy='8.5' r='1.5'/%3E%3Cpath d='M21 15l-5-5L5 21'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+.card-body {
+  padding: 10px 12px 12px;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Фиксированная разметка карточки: высоты всех блоков заданы жёстко,
+   чтобы карточки в любом ряду были одинаковыми и ничего не «съезжало» */
+
+.card-meta {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--muted);
+  margin-bottom: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.card-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+  /* Источник сжимается с многоточием — время остаётся у правого края */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Время прижато вправо и не сжимается: позиция времени одинакова
+   во всех карточках, вне зависимости от длины названия источника */
+.card-time {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.card-src::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.32;
+  font-weight: 650;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  height: calc(3 * 1.32em); /* ровно 3 строки, даже если заголовок короче */
+}
+
+.card-desc {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  height: calc(2 * 1.35em); /* ровно 2 строки, даже если описания нет */
+}
+
+/* ── Компактный режим списка: строки вместо плитки ──────────────────── */
+
+.list--compact {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--card);
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.12s;
+}
+
+.row:active { transform: scale(0.99); }
+
+.row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.row .card-meta { margin-bottom: 3px; }
+
+.row-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.row-img {
+  width: 92px;
+  height: 64px;
+  flex: 0 0 auto;
+  align-self: center;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--img-bg);
+}
+
+.row-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.row-img--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.row-img--empty::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  opacity: 0.35;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='8.5' cy='8.5' r='1.5'/%3E%3Cpath d='M21 15l-5-5L5 21'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+/* Подсветка «топа дня»: новость встречается в нескольких лентах */
+.card--top {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.row--top {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+}
+
+/* ── Просмотр новости (sheet, без ухода с сайта) ───────── */
+
+.detail {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+
+.detail[hidden] { display: none; }
+
+.detail-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay);
+  animation: fade 0.2s;
+}
+
+@keyframes fade { from { opacity: 0; } }
+
+.detail-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: max(24px, env(safe-area-inset-top));
+  background: var(--bg);
+  border-radius: 24px 24px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: sheet-up 0.25s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0.4; } }
+
+.detail-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.detail-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.detail-img img {
+  width: 100%;
+  max-height: 340px;
+  object-fit: cover;
+  display: block;
+}
+
+.detail-img.hidden { display: none; }
+
+.detail-body { padding: 16px 18px 24px; }
+
+.detail-meta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.detail-src {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.detail-title {
+  margin: 0 0 10px;
+  font-size: 21px;
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+}
+
+.detail-desc {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--text);
+  opacity: 0.9;
+}
+
+/* Текст статьи, загруженный прямо в приложение */
+.detail-text { margin-top: 14px; }
+
+.detail-text p {
+  margin: 0 0 12px;
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--text);
+  opacity: 0.92;
+}
+
+.detail-state {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-state:empty { display: none; }
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 2px solid var(--divider);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+/* ── Приветственный экран (первый запуск) ──────────────── */
+
+.splash {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 110px 32px;
+  animation: fade 0.3s;
+}
+
+.splash-logo {
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+
+.splash-logo span { color: var(--primary); }
+
+.splash-desc {
+  margin: 12px 0 0;
+  max-width: 320px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.splash-spin {
+  margin-top: 28px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.splash-spin .spinner {
+  width: 20px;
+  height: 20px;
+  border-width: 2.5px;
+}
+
+/* ── Настройки ─────────────────────────────────────────── */
+
+.set-body { padding: 20px 18px 28px; }
+
+.set-title {
+  margin: 0 0 18px;
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+}
+
+.set-section {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.set-field {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 4px 12px;
+}
+
+/* Выпадающий список периода (кастомный, .dd) */
+
+/* Ручной ввод в настройках (срок хранения) */
+.set-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 12px 4px;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.set-input::-webkit-outer-spin-button,
+.set-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+.set-section-gap { margin-top: 20px; }
+
+/* Переключатели источников */
+.set-toggles { padding: 4px 0; }
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  cursor: pointer;
+}
+
+.set-row + .set-row { border-top: 1px solid var(--divider); }
+
+.set-name { font-size: 15px; font-weight: 600; }
+
+.switch { position: relative; flex: 0 0 auto; }
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.switch i {
+  display: block;
+  width: 42px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  box-shadow: inset 0 0 0 1px var(--divider);
+  transition: background 0.18s;
+  pointer-events: none;
+}
+
+.switch i::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s;
+}
+
+.switch input:checked + i { background: var(--primary); }
+
+.switch input:checked + i::after { transform: translateX(16px); }
+
+.set-hint {
+  margin: 12px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ── Прогрессбар загрузки новостей (внизу экрана) ──────── */
+
+.progress {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  z-index: 60;
+  background: var(--chip-bg);
+  overflow: hidden;
+}
+
+.progress[hidden] { display: none; }
+
+.progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+
+/* Пока не знаем процент — бегущая полоска */
+.progress.active .progress-fill {
+  width: 30%;
+  transition: none;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
+/* ── Статус-тост и пустые состояния ────────────────────── */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: min(92vw, 480px);
+  padding: 7px 15px;
+  border-radius: 999px;
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  transition: opacity 0.3s, visibility 0.3s;
+}
+
+/* Тост скрыт (появляется снова при следующем setStatus) */
+.toast--hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* Пустое состояние: центрированный блок с иконкой и кнопкой «Обновить» */
+
+.empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 72px 24px;
+  color: var(--muted);
+  animation: fade 0.25s;
+}
+
+.empty-ic {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.empty-ic svg {
+  width: 28px;
+  height: 28px;
+  opacity: 0.55;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.empty-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.empty-btn {
+  margin-top: 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 11px 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.12s;
+}
+
+.empty-btn:active { transform: scale(0.96); }
+
+.empty-btn svg { width: 16px; height: 16px; }
