@@ -196,6 +196,23 @@
     });
   }
 
+  function delay(ms) {
+    return new Promise(function (res) { setTimeout(res, ms); });
+  }
+
+  // rss2json с повторами: на 429 (лимит частоты) ждём подольше —
+  // 5 с, затем 10 с; после трёх неудач лента пропускается
+  function fetchViaJson(feedUrl, attempts) {
+    var left = attempts === undefined ? 3 : attempts;
+    return fetchText_timeout(RSS2JSON + encodeURIComponent(feedUrl))
+      .then(function (json) { return parseRss2Json(json); })
+      .catch(function (e) {
+        if (left <= 0) return [];
+        var wait = /429/.test(String(e && e.message)) ? (left === 3 ? 5000 : 10000) : 2000;
+        return delay(wait).then(function () { return fetchViaJson(feedUrl, left - 1); });
+      });
+  }
+
   function withTimeout(promise, ms) {
     return Promise.race([
       promise,
@@ -390,6 +407,34 @@
     return out;
   }
 
+  // Парсер ответа rss2json: RSS уже сконвертирован в JSON (с CORS-заголовками)
+  function parseRss2Json(jsonText, feedName) {
+    var data;
+    try { data = JSON.parse(jsonText); } catch (e) { return []; }
+    if (!data || data.status !== "ok" || !data.items) return [];
+    var out = [];
+    for (var i = 0; i < data.items.length && out.length < MAX_ITEMS_PER_FEED; i++) {
+      var it = data.items[i];
+      if (!it.title || !it.link) continue;
+      // pubDate вида "2026-12-27 11:10:24" (UTC) — Safari требует T и Z
+      var ds = String(it.pubDate || "").replace(" ", "T");
+      if (ds && !/(Z|[+-]\d\d:?\d\d)$/.test(ds)) ds += "Z";
+      var ts = Date.parse(ds);
+      var im = it.thumbnail || (it.enclosure && it.enclosure.link) || "";
+      out.push({
+        t: it.title,
+        l: it.link,
+        n: normalizeLink(it.link),
+        d: isNaN(ts) ? Date.now() - i * 60000 : ts,
+        s: feedName || "",
+        de: stripHtml(it.description || "", 240),
+        im: im,
+        cs: it.categories || []
+      });
+    }
+    return out;
+  }
+
   // ── Категоризация ─────────────────────────────────────────────────────
   // item.cs (теги источника) приоритетнее; при пустых тегах ищем по title+desc.
   function classify(item) {
@@ -508,9 +553,19 @@
     var total = feeds.length;
     var done = 0;
     setProgress(0, total);
-    var jobs = feeds.map(function (feed) {
-      return fetchText(feed.url, startIdx)
-        .then(function (text) { return parseFeed(text, feed.name); })
+    var jobs = feeds.map(function (feed, idx) {
+      // Основной путь — rss2json (живой, с CORS); запросы разносим на
+      // 1.2 с, чтобы не упереться в лимит частоты. Резерв — XML-прокси.
+      return delay(idx * 1200)
+        .then(function () { return fetchViaJson(feed.url); })
+        .then(function (items) {
+          if (items.length) {
+            for (var j = 0; j < items.length; j++) items[j].s = feed.name;
+            return items;
+          }
+          return fetchText(feed.url, startIdx)
+            .then(function (text) { return parseFeed(text, feed.name); });
+        })
         .catch(function () { return []; }) // упавшая лента не роняет остальные
         .then(function (feedItems) {
           done++;
@@ -538,6 +593,16 @@
       btnRefresh.classList.remove("spin");
 
       if (merged.length) {
+        // Ленты, не дошедшие из-за лимита rss2json, дополняем из прежней
+        // ленты (свежие загруженные имеют приоритет при дедупликации)
+        var prev = (state.items || []).filter(function (it) {
+          return it && it.d && (Date.now() - it.d) < 36 * 3600000;
+        });
+        if (prev.length) {
+          merged = dedupeByTitle(merged.concat(prev));
+          merged.sort(function (a, b) { return b.d - a.d; });
+          merged = pruneDays(merged);
+        }
         state.items = merged;
         state.fetchedAt = Date.now();
         saveCache();
@@ -552,8 +617,11 @@
       // Прокси не сработали — откат на общий облачный кэш, затем на локальный
       finishProgress();
       if (cloud && adoptCloud(cloud)) {
-        // Облако прочиталось — сеть есть; прокси не сработали, но это не «без сети»
-        setStatus("Обновлено из облака в " + fmtTime(cloud.fetchedAt));
+        // Облако прочиталось — сеть есть, но если оно устарело, говорим прямо
+        var stale = Date.now() - cloud.fetchedAt >= STALE_MS;
+        setStatus(stale
+          ? "Свежих источников нет — новости из облака от " + fmtTime(cloud.fetchedAt)
+          : "Обновлено из облака в " + fmtTime(cloud.fetchedAt));
         prefetchArticles(state.items);
       } else if (state.fetchedAt && state.items.length) {
         setStatus("Не удалось обновиться — показан кэш от " + fmtTime(state.fetchedAt));
