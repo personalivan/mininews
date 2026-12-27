@@ -23,6 +23,7 @@
   var FETCH_TIMEOUT_MS = 15000;
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
+  var APP_VERSION = "1.28";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -1022,7 +1023,10 @@
   var elSrcOpts = document.getElementById("src-opts");
   var elKeepInput = document.getElementById("keep-input");
   var elCompactToggle = document.getElementById("compact-toggle");
+  var elSetVersion = document.getElementById("set-version");
   var autoTimer = null;
+
+  elSetVersion.textContent = "МиниСводки · версия " + APP_VERSION;
 
   var AUTO_OPTIONS = [
     { sec: 0, text: "Выключено" },

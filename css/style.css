@@ -702,6 +702,15 @@ html[data-theme="dark"] .ic-sun { display: block; }
 
 .set-section-gap { margin-top: 20px; }
 
+/* Версия релиза внизу настроек */
+.set-version {
+  margin-top: 24px;
+  padding-bottom: 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* Переключатели источников */
 .set-toggles { padding: 4px 0; }
 
