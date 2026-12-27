@@ -1,7 +1,7 @@
 // Service Worker «MiniNews». Версия кэша поднимается вручную при каждом релизе.
 "use strict";
 
-var CACHE = "mininews-v34";
+var CACHE = "mininews-v35";
 var RUNTIME = "mininews-runtime-v1";
 
 var PRECACHE = [

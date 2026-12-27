@@ -16,6 +16,8 @@
   --line: #e9e9eb;              /* тонкая рамка карточек */
   --shimmer: rgba(255, 255, 255, 0.55); /* блик скелетона на картинке */
   --hot: #ff6a13;               /* горячая новость: огонёк и рамка */
+  --read-bg: #ececee;           /* фон прочитанной новости */
+  --text-old: #5f6064;          /* заголовок новости старше суток */
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
   --img-bg: #e9e9e9;
   --toast-bg: #111111;
@@ -37,6 +39,8 @@ html[data-theme="dark"] {
   --line: #2e2e32;
   --shimmer: rgba(255, 255, 255, 0.07);
   --hot: #ff8a3c;
+  --read-bg: #242428;
+  --text-old: #a5a5a9;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.35);
   --img-bg: #2a2a2e;
   --toast-bg: #f1f1f1;
@@ -520,6 +524,46 @@ html[data-theme="dark"] .ic-sun { display: block; }
 .hot-ic {
   width: 13px;
   height: 13px;
+}
+
+/* Новость старше суток — лёгкое приглушение (не такое сильное, как у
+   прочитанной): заголовок серее, картинка чуть обесцвечена. Свежие
+   новости (до 24 ч) остаются яркими — взгляд сразу ловит новое */
+.card--old .card-title,
+.row--old .row-title {
+  color: var(--text-old);
+}
+
+.card--old img,
+.row--old img {
+  filter: grayscale(0.45);
+  opacity: 0.85;
+}
+
+/* Прочитанная новость — серое выделение: фон чуть темнее карточки,
+   текст приглушён, картинка обесцвечена. Новые остаются яркими —
+   лента сама «показывает», что уже смотрели */
+.card--read,
+.row--read {
+  background: var(--read-bg);
+  border-color: transparent;
+}
+
+.card--read .card-title,
+.row--read .row-title {
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.card--read .card-src,
+.row--read .card-src {
+  color: var(--muted);
+}
+
+.card--read img,
+.row--read img {
+  filter: grayscale(0.75);
+  opacity: 0.7;
 }
 
 /* ── Просмотр новости (sheet, без ухода с сайта) ───────── */

@@ -12,13 +12,16 @@
   var STORAGE_DAY = "ms-day";          // фильтр дней: "today" | "yesterday" | "week"
   var STORAGE_KEEP = "ms-keep";        // сколько дней хранить новости (ручной ввод в настройках)
   var STORAGE_VIEW = "ms-view";        // вид списка: null (плитка) | "compact" (строки)
+  var STORAGE_READ = "ms-read";        // прочитанные: { id: ts открытия }
+  var READ_MAX = 800;                  // потолок списка прочитанных
   var DAY_MS = 24 * 60 * 60 * 1000;
   var DEFAULT_KEEP_DAYS = 7;
   var MAX_KEEP_DAYS = 14;
   var STALE_MS = 5 * 60 * 1000;        // порог «устаревшей» сводки для статуса
+  var OLD_MS = 24 * 60 * 60 * 1000;    // новость старше суток — «старая» (приглушена)
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
-  var APP_VERSION = "1.33";            // синхронно с versions.md и sw.js
+  var APP_VERSION = "1.34";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -106,6 +109,37 @@
       out.push(items[i]);
     }
     return out;
+  }
+
+  // ── Прочитанные новости ───────────────────────────────────────────────
+  // Открыл шторку — новость запоминается и подсвечивается серым в ленте.
+  // Хранится id (нормализованная ссылка) → время открытия; чистится по
+  // сроку хранения и по количеству, чтобы localStorage не рос вечно.
+  var readCache = (function () {
+    var m = storageGet(STORAGE_READ, {}) || {};
+    var limit = Date.now() - MAX_KEEP_DAYS * DAY_MS;
+    for (var id in m) if (m[id] < limit) delete m[id];
+    return m;
+  })();
+
+  function itemId(it) { return it.n || it.l || normTitle(it.t); }
+
+  // «Старая» — старше суток: в ленте она приглушается, свежие остаются яркими
+  function isOld(it) { return Date.now() - (it.d || 0) > OLD_MS; }
+
+  function isRead(it) { return readCache[itemId(it)] !== undefined; }
+
+  function markRead(it) {
+    var id = itemId(it);
+    if (readCache[id]) return;
+    readCache[id] = Date.now();
+    var ids = Object.keys(readCache);
+    if (ids.length > READ_MAX) {
+      // лишние — самые старые по времени чтения
+      ids.sort(function (a, b) { return readCache[a] - readCache[b]; });
+      for (var i = 0; i < ids.length - READ_MAX; i++) delete readCache[ids[i]];
+    }
+    storageSet(STORAGE_READ, readCache);
   }
 
   // ── Дни: границы суток, обрезка старого, подпись дня ──────────────────
@@ -412,7 +446,7 @@
         'onerror="this.parentNode.classList.add(\'img-loaded\',\'card-img--empty\');this.remove()"></div>'
       : '<div class="card-img card-img--empty img-loaded"></div>';
     // Описание под заголовком не показываем — только источник, время и заголовок
-    return '<article class="card' + (item.dc ? ' card--top' : '') + '" data-i="' + i + '">' + img +
+    return '<article class="card' + (item.dc ? ' card--top' : '') + (isOld(item) ? ' card--old' : '') + (isRead(item) ? ' card--read' : '') + '" data-i="' + i + '">' + img +
       '<div class="card-body">' +
         '<div class="card-meta" style="--src-h:' + srcHue(item.s) + '"><span class="card-src">' + esc(item.s) + '</span>' +
         (item.dc ? hotBadge() : '') +
@@ -432,7 +466,7 @@
         'onload="this.parentNode.classList.add(\'img-loaded\')" ' +
         'onerror="this.parentNode.classList.add(\'img-loaded\',\'row-img--empty\');this.remove()"></div>'
       : '<div class="row-img row-img--empty img-loaded"></div>';
-    return '<article class="row' + (item.dc ? ' row--top' : '') + '" data-i="' + i + '">' +
+    return '<article class="row' + (item.dc ? ' row--top' : '') + (isOld(item) ? ' row--old' : '') + (isRead(item) ? ' row--read' : '') + '" data-i="' + i + '">' +
       '<div class="row-body">' +
         '<div class="card-meta" style="--src-h:' + srcHue(item.s) + '"><span class="card-src">' + esc(item.s) + '</span>' +
         (item.dc ? hotBadge() : '') +
@@ -541,6 +575,12 @@
     var it = detailState.items[i];
     if (!it) return;
     detailState.cur = i;
+    // Прочитана: красим карточку серым сразу, без полной перерисовки ленты
+    if (!isRead(it)) {
+      markRead(it);
+      var card = elList.querySelector('[data-i="' + i + '"]');
+      if (card) card.classList.add(compactMode() ? "row--read" : "card--read");
+    }
     var token = ++detailState.token;
     var img = document.getElementById("detail-img");
     img.classList.toggle("hidden", !it.im);
