@@ -13,10 +13,9 @@ var FEEDS = [
   { name: "RT на русском", url: "https://russian.rt.com/rss" }
 ];
 
-// Единственный канал доставки RSS — rss2json: конвертирует RSS в JSON
-// и отдаёт с CORS-заголовками (проверено 27.12: жив, до 30 новостей на ленту).
-// Резервные XML-прокси и общий облачный кэш Firebase удалены.
-var RSS2JSON = "https://api.rss2json.com/v1/api.json?count=30&rss_url=";
+// Новости приходят одним файлом data/news.json — его собирает
+// GitHub Actions (tools/build-news.mjs) напрямую из этих же лент.
+// Внешние сервисы (rss2json, XML-прокси, Firebase) не используются.
 
 // Категории приложения. match — подстроки (lowercase) для тега <category>
 // или, при отсутствии тегов, для заголовка+описания. exclude — стоп-подстроки.

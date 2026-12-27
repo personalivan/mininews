@@ -16,11 +16,10 @@
   var DAY_MS = 24 * 60 * 60 * 1000;
   var DEFAULT_KEEP_DAYS = 7;
   var MAX_KEEP_DAYS = 14;
-  var STALE_MS = 10 * 60 * 1000;       // повторная загрузка не чаще раза в 10 минут
-  var FETCH_TIMEOUT_MS = 15000;
+  var STALE_MS = 10 * 60 * 1000;       // порог «устаревшей» сводки для статуса
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
-  var APP_VERSION = "1.30";            // синхронно с versions.md и sw.js
+  var APP_VERSION = "1.31";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -162,11 +161,11 @@
     return d.toLocaleDateString("ru-RU", opts);
   }
 
-  // ── Основной канал: data/news.json из репозитория (тот же origin) ─────
+  // ── Единственный канал: data/news.json из репозитория (тот же origin) ─
   // Его собирает GitHub Actions (tools/build-news.mjs) по расписанию.
-  // Запасной канал — rss2json, если news.json устарел или недоступен.
+  // Кнопка «Обновить» и автообновление из настроек перечитывают его;
+  // при неудаче остаётся локальный кэш из localStorage.
   var NEWS_JSON = "./data/news.json";
-  var NEWS_JSON_MAX_AGE = 90 * 60 * 1000; // если старше — пробуем rss2json
 
   function readNewsJson() {
     return fetch(NEWS_JSON + "?t=" + Date.now())
@@ -179,34 +178,6 @@
         return { fetchedAt: j.fetchedAt || 0, items: j.items };
       })
       .catch(function () { return null; });
-  }
-
-  // ── Загрузка RSS через rss2json (запасной канал) ──────────────────────
-  function delay(ms) {
-    return new Promise(function (res) { setTimeout(res, ms); });
-  }
-
-  // rss2json с повторами: на 429 (лимит частоты) ждём подольше —
-  // 5 с, затем 10 с; после трёх неудач лента пропускается
-  function fetchViaJson(feedUrl, attempts, feedName) {
-    var left = attempts === undefined ? 3 : attempts;
-    return fetchText_timeout(RSS2JSON + encodeURIComponent(feedUrl))
-      .then(function (json) { return parseRss2Json(json, feedName); })
-      .catch(function (e) {
-        if (left <= 0) return [];
-        var wait = /429/.test(String(e && e.message)) ? (left === 3 ? 5000 : 10000) : 2000;
-        return delay(wait).then(function () { return fetchViaJson(feedUrl, left - 1); });
-      });
-  }
-
-  function fetchText_timeout(url) {
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, FETCH_TIMEOUT_MS);
-    return fetch(url, { signal: ctrl.signal }).finally(function () { clearTimeout(timer); })
-      .then(function (resp) {
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        return resp.text();
-      });
   }
 
   // ── Парсинг RSS ───────────────────────────────────────────────────────
@@ -273,34 +244,6 @@
         de: stripHtml(firstTagText(it, ["description"]), 240),
         im: firstImage(it),
         cs: cats
-      });
-    }
-    return out;
-  }
-
-  // Парсер ответа rss2json: RSS уже сконвертирован в JSON (с CORS-заголовками)
-  function parseRss2Json(jsonText, feedName) {
-    var data;
-    try { data = JSON.parse(jsonText); } catch (e) { return []; }
-    if (!data || data.status !== "ok" || !data.items) return [];
-    var out = [];
-    for (var i = 0; i < data.items.length && out.length < MAX_ITEMS_PER_FEED; i++) {
-      var it = data.items[i];
-      if (!it.title || !it.link) continue;
-      // pubDate вида "2026-12-27 11:10:24" (UTC) — Safari требует T и Z
-      var ds = String(it.pubDate || "").replace(" ", "T");
-      if (ds && !/(Z|[+-]\d\d:?\d\d)$/.test(ds)) ds += "Z";
-      var ts = Date.parse(ds);
-      var im = it.thumbnail || (it.enclosure && it.enclosure.link) || "";
-      out.push({
-        t: it.title,
-        l: it.link,
-        n: normalizeLink(it.link),
-        d: isNaN(ts) ? Date.now() - i * 60000 : ts,
-        s: feedName || "",
-        de: stripHtml(it.description || "", 240),
-        im: im,
-        cs: it.categories || []
       });
     }
     return out;
@@ -392,19 +335,26 @@
     setStatus(state.fetchedAt ? "Обновляем…" : "Загрузка…");
     showProgressIndeterminate();
 
-    // 1. Свежий news.json (пайплайн GitHub Actions) — показываем сразу
+    // Перечитываем news.json (кнопка «Обновить» или автообновление)
     readNewsJson().then(function (tape) {
-      if (tape && Date.now() - tape.fetchedAt < STALE_MS) {
-        state.loading = false;
-        btnRefresh.classList.remove("spin");
-        if (adoptTape(tape)) {
-          setStatus("Обновлено в " + fmtTime(state.fetchedAt));
-          finishProgress();
-          return;
-        }
+      state.loading = false;
+      btnRefresh.classList.remove("spin");
+      finishProgress();
+      if (tape && adoptTape(tape)) {
+        var age = Date.now() - tape.fetchedAt;
+        setStatus(age >= STALE_MS
+          ? "Сводка от " + fmtTime(tape.fetchedAt) + " — новая будет после ближайшего сбора"
+          : "Обновлено в " + fmtTime(state.fetchedAt));
+        return;
       }
-      // 2. Иначе — rss2json; при неудаче откат на news.json/кэш
-      fetchFromJson(tape);
+      // news.json недоступен — остаётся локальный кэш
+      if (state.fetchedAt && state.items.length) {
+        setStatus("Не удалось обновиться — показан кэш от " + fmtTime(state.fetchedAt));
+      } else {
+        state.failed = true;
+        setStatus("Не удалось загрузить новости");
+        render(); // убираем крутящийся splash, показываем ошибку
+      }
     });
   }
 
@@ -423,83 +373,6 @@
     saveCache();
     render();
     return state.items.length > 0;
-  }
-
-  function fetchFromJson(tape) {
-    var srcMap = enabledSources();
-    var feeds = FEEDS.filter(function (f) { return srcMap[f.name]; });
-    var total = feeds.length;
-    var done = 0;
-    setProgress(0, total);
-    var jobs = feeds.map(function (feed, idx) {
-      // Единственный канал — rss2json; запросы разносим на 1.2 с,
-      // чтобы не упереться в лимит частоты (429)
-      return delay(idx * 1200)
-        .then(function () { return fetchViaJson(feed.url, undefined, feed.name); })
-        .then(function (items) {
-          for (var j = 0; j < items.length; j++) items[j].s = feed.name;
-          return items;
-        })
-        .catch(function () { return []; }) // упавшая лента не роняет остальные
-        .then(function (feedItems) {
-          done++;
-          setProgress(done, total);
-          return feedItems;
-        });
-    });
-
-    Promise.all(jobs).then(function (results) {
-      var merged = [];
-      var seenLink = {};
-      results.forEach(function (feedItems) {
-        feedItems.forEach(function (item) {
-          if (seenLink[item.n]) return;
-          seenLink[item.n] = true;
-          item.k = classify(item);
-          merged.push(item);
-        });
-      });
-      merged.sort(function (a, b) { return b.d - a.d; });
-      merged = dedupeByTitle(merged);
-      merged = pruneDays(merged);
-
-      state.loading = false;
-      btnRefresh.classList.remove("spin");
-
-      if (merged.length) {
-        // Ленты, не дошедшие из-за лимита rss2json, дополняем из прежней
-        // ленты (свежие загруженные имеют приоритет при дедупликации)
-        var prev = (state.items || []).filter(function (it) {
-          return it && it.d && (Date.now() - it.d) < 36 * 3600000;
-        });
-        if (prev.length) {
-          merged = dedupeByTitle(merged.concat(prev));
-          merged.sort(function (a, b) { return b.d - a.d; });
-          merged = pruneDays(merged);
-        }
-        state.items = merged;
-        state.fetchedAt = Date.now();
-        saveCache();
-        render();
-        setStatus("Обновлено в " + fmtTime(state.fetchedAt));
-        finishProgress();
-        return;
-      }
-      // rss2json не сработал — откат на news.json (пусть и постарее) и локальный кэш
-      finishProgress();
-      if (tape && adoptTape(tape)) {
-        var tapeAge = Date.now() - tape.fetchedAt;
-        setStatus(tapeAge >= NEWS_JSON_MAX_AGE
-          ? "Свежих источников нет — сводка от " + fmtTime(tape.fetchedAt)
-          : "Обновлено в " + fmtTime(state.fetchedAt));
-      } else if (state.fetchedAt && state.items.length) {
-        setStatus("Не удалось обновиться — показан кэш от " + fmtTime(state.fetchedAt));
-      } else {
-        state.failed = true;
-        setStatus("Не удалось загрузить новости");
-        render(); // убираем крутящийся splash, показываем ошибку
-      }
-    });
   }
 
   // ── Рендер ────────────────────────────────────────────────────────────
