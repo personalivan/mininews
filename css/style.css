@@ -227,21 +227,6 @@ html[data-theme="dark"] .ic-sun { display: block; }
 
 .dd-opt.active .ck { visibility: visible; }
 
-/* Кастомный список в настройках: прозрачная кнопка внутри карточки поля */
-.dd-btn--auto {
-  background: transparent;
-  color: var(--text);
-  border-radius: 12px;
-  font-size: 15px;
-  padding: 12px 4px;
-}
-
-.dd.open .dd-btn--auto {
-  background: transparent;
-  color: var(--text);
-  box-shadow: none;
-}
-
 /* ── Лента: сетка одинаковых карточек ──────────────────── */
 
 .day-head {
@@ -332,6 +317,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   display: flex;
   gap: 6px;
   align-items: center;
+  /* Время прижато к правому краю текстовой колонки — по границе заголовка */
   font-size: 11.5px;
   line-height: 1.2;
   color: var(--muted);
@@ -354,8 +340,8 @@ html[data-theme="dark"] .ic-sun { display: block; }
   text-overflow: ellipsis;
 }
 
-/* Время прижато вправо и не сжимается: позиция времени одинакова
-   во всех карточках, вне зависимости от длины названия источника */
+/* Время прижато вправо, но в пределах текстовой колонки: его правый
+   край совпадает с правой границей заголовка (картинка его не сдвигает) */
 .card-time {
   flex: 0 0 auto;
   margin-left: auto;
@@ -375,6 +361,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   font-size: 14px;
   line-height: 1.32;
   font-weight: 650;
+  text-align: justify; /* текст новости по ширине */
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -382,17 +369,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   height: calc(3 * 1.32em); /* ровно 3 строки, даже если заголовок короче */
 }
 
-.card-desc {
-  margin: 6px 0 0;
-  font-size: 12.5px;
-  line-height: 1.35;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  height: calc(2 * 1.35em); /* ровно 2 строки, даже если описания нет */
-}
+/* Описание под заголовком карточки не показывается — только в шторке статьи */
 
 /* ── Компактный режим списка: строки вместо плитки ──────────────────── */
 
@@ -431,6 +408,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   font-size: 14px;
   line-height: 1.3;
   font-weight: 600;
+  text-align: justify; /* текст новости по ширине */
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

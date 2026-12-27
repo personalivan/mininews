@@ -1,6 +1,6 @@
 // MiniNews — весь код приложения.
-// Поток: при открытии рисуем кэш из localStorage; если он не свежий —
-// грузим RSS через rss2json, категоризируем и показываем.
+// Поток: при открытии рисуем кэш из localStorage; при обновлении
+// перечитываем data/news.json — свежую сводку собирает GitHub Actions.
 
 "use strict";
 
@@ -8,7 +8,6 @@
   // ── Константы ──────────────────────────────────────────────────────────
   var STORAGE_CACHE = "ms-cache-v1";   // { fetchedAt, items: [...] }
   var STORAGE_THEME = "ms-theme";      // "light" | "dark"
-  var STORAGE_AUTO = "ms-auto";        // период автообновления, секунды (0 = выкл)
   var STORAGE_SRC = "ms-src";          // включённые источники: список имён из FEEDS
   var STORAGE_DAY = "ms-day";          // фильтр дней: "today" | "yesterday" | "week"
   var STORAGE_KEEP = "ms-keep";        // сколько дней хранить новости (ручной ввод в настройках)
@@ -19,7 +18,7 @@
   var STALE_MS = 10 * 60 * 1000;       // порог «устаревшей» сводки для статуса
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
-  var APP_VERSION = "1.31";            // синхронно с versions.md и sw.js
+  var APP_VERSION = "1.32";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -162,9 +161,10 @@
   }
 
   // ── Единственный канал: data/news.json из репозитория (тот же origin) ─
-  // Его собирает GitHub Actions (tools/build-news.mjs) по расписанию.
-  // Кнопка «Обновить» и автообновление из настроек перечитывают его;
-  // при неудаче остаётся локальный кэш из localStorage.
+  // Его собирает GitHub Actions (tools/build-news.mjs) по расписанию
+  // (каждые 10 минут). Запускать Actions прямо с клиента нельзя — нужен
+  // секретный токен с правом записи в репозиторий, поэтому кнопка
+  // «Обновить» перечитывает уже собранную сводку.
   var NEWS_JSON = "./data/news.json";
 
   function readNewsJson() {
@@ -277,7 +277,11 @@
   function loadCache() {
     var c = storageGet(STORAGE_CACHE, null);
     if (c && Array.isArray(c.items)) {
-      state.items = dedupeByTitle(pruneDays(c.items));
+      // k могло отсутствовать в кэше от старых версий — досчитываем
+      state.items = dedupeByTitle(pruneDays(c.items)).map(function (it) {
+        if (!it.k) it.k = classify(it);
+        return it;
+      });
       state.fetchedAt = c.fetchedAt || 0;
       return state.items.length > 0;
     }
@@ -389,14 +393,12 @@
       ? '<div class="card-img"><img loading="lazy" src="' + esc(item.im) + '" alt="" ' +
         'onerror="this.remove();this.parentNode.classList.add(\'card-img--empty\')"></div>'
       : '<div class="card-img card-img--empty"></div>';
+    // Описание под заголовком не показываем — только источник, время и заголовок
     return '<article class="card' + (item.dc ? ' card--top' : '') + '" data-i="' + i + '">' + img +
       '<div class="card-body">' +
         '<div class="card-meta"><span class="card-src">' + esc(item.s) + '</span>' +
         '<span class="card-time">' + relTime(item.d) + '</span></div>' +
         '<h2 class="card-title">' + esc(item.t) + '</h2>' +
-        // Описание всегда в разметке (даже пустое) — резервирует 2 строки,
-        // чтобы высота карточки не зависела от наличия текста
-        '<p class="card-desc">' + esc(item.de || "") + '</p>' +
       '</div></article>';
   }
 
@@ -467,7 +469,7 @@
     var catId = state.category;
     var srcMap = enabledSources();
     var items = state.items.filter(function (it) {
-      return it.k.indexOf(catId) !== -1 && srcMap[it.s] !== false && inDayRange(it.d || 0, state.day);
+      return (it.k || ["main"]).indexOf(catId) !== -1 && srcMap[it.s] !== false && inDayRange(it.d || 0, state.day);
     }).sort(function (a, b) { return b.d - a.d; }).slice(0, MAX_ITEMS_PER_CATEGORY);
     detailState.items = items;
     if (!items.length) {
@@ -606,46 +608,14 @@
     }
   });
 
-  // ── Настройки: период автообновления (кастомный выпадающий список) ────
+  // ── Настройки ─────────────────────────────────────────────────────────
   var elSettings = document.getElementById("settings");
-  var ddAuto = document.getElementById("dd-auto");
-  var elAutoBtn = document.getElementById("auto-btn");
-  var elAutoLabel = document.getElementById("auto-label");
-  var elAutoMenu = document.getElementById("auto-menu");
   var elSrcOpts = document.getElementById("src-opts");
   var elKeepInput = document.getElementById("keep-input");
   var elCompactToggle = document.getElementById("compact-toggle");
   var elSetVersion = document.getElementById("set-version");
-  var autoTimer = null;
 
   elSetVersion.textContent = "МиниСводки · версия " + APP_VERSION;
-
-  var AUTO_OPTIONS = [
-    { sec: 0, text: "Выключено" },
-    { sec: 60, text: "Каждую минуту" },
-    { sec: 300, text: "Каждые 5 минут" },
-    { sec: 900, text: "Каждые 15 минут" },
-    { sec: 1800, text: "Каждые 30 минут" },
-    { sec: 3600, text: "Каждый час" }
-  ];
-
-  function autoText(sec) {
-    for (var i = 0; i < AUTO_OPTIONS.length; i++) {
-      if (AUTO_OPTIONS[i].sec === sec) return AUTO_OPTIONS[i].text;
-    }
-    return "Выключено";
-  }
-
-  function autoPeriod() {
-    var p = storageGet(STORAGE_AUTO, 0);
-    return (typeof p === "number" && p >= 0) ? p : 0;
-  }
-
-  function startAuto() {
-    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-    var p = autoPeriod();
-    if (p > 0) autoTimer = setInterval(fetchAll, p * 1000);
-  }
 
   // ── Источники: какие ленты качать и показывать ────────────────────────
   function enabledSources() {
@@ -705,34 +675,6 @@
     render();
   });
 
-  // Кастомный список автообновления: меню + выбор периода
-  function syncAuto() {
-    elAutoLabel.textContent = autoText(autoPeriod());
-    elAutoMenu.innerHTML = AUTO_OPTIONS.map(function (o) {
-      return '<button type="button" class="dd-opt' + (o.sec === autoPeriod() ? " active" : "") +
-        '" data-sec="' + o.sec + '" role="option">' + esc(o.text) + CHECK_SVG + '</button>';
-    }).join("");
-  }
-
-  elAutoBtn.addEventListener("click", function (e) {
-    e.stopPropagation();
-    syncAuto();
-    toggleMenu(ddAuto, elAutoMenu, elAutoBtn);
-  });
-
-  elAutoMenu.addEventListener("click", function (e) {
-    var opt = e.target.closest(".dd-opt");
-    if (!opt) return;
-    var sec = parseInt(opt.getAttribute("data-sec"), 10) || 0;
-    storageSet(STORAGE_AUTO, sec);
-    startAuto();
-    elAutoLabel.textContent = autoText(sec);
-    closeMenus();
-    setStatus(sec > 0
-      ? "Автообновление: каждые " + (sec === 60 ? "минуту" : (sec / 60) + " мин")
-      : "Автообновление выключено");
-  });
-
   // Ручной ввод срока хранения: обрезаем кэш и обновляем подпись периода
   elKeepInput.addEventListener("change", function () {
     var v = parseInt(elKeepInput.value, 10);
@@ -748,7 +690,6 @@
   });
 
   function openSettings() {
-    syncAuto();
     elKeepInput.value = String(keepDays());
     renderSrcOpts();
     elSettings.hidden = false;
@@ -823,15 +764,12 @@
     ddCat.classList.remove("open");
     ddSrc.classList.remove("open");
     ddDay.classList.remove("open");
-    ddAuto.classList.remove("open");
     elCatMenu.hidden = true;
     elSrcMenu.hidden = true;
     elDayMenu.hidden = true;
-    elAutoMenu.hidden = true;
     elCatBtn.setAttribute("aria-expanded", "false");
     elSrcBtn.setAttribute("aria-expanded", "false");
     elDayBtn.setAttribute("aria-expanded", "false");
-    elAutoBtn.setAttribute("aria-expanded", "false");
   }
 
   function toggleMenu(dd, menu, btn) {
@@ -965,7 +903,6 @@
   initFilters();
   selectCategory("main");
   syncFilters();
-  startAuto();
   var hadCache = loadCache();
   if (hadCache) {
     render();
