@@ -52,6 +52,29 @@ function stripHtml(html, maxLen) {
   return (sp > maxLen * 0.6 ? cut.slice(0, sp) : cut) + "…";
 }
 
+// Мягкие переносы (U+00AD) в русских словах: простой слоговый принцип
+// «гласная → согласная». Браузер разрывает слово по ним только на границе
+// строки — выравнивание по ширине становится красивым во всех браузерах
+// (стандартный hyphens:auto в настольном Chromium русских словарей не имеет).
+const VOWELS = "аеёиоуыэюя";
+function addSoftHyphens(text) {
+  return String(text || "").replace(/[а-яё]{6,}/gi, (w) => {
+    let out = "";
+    for (let i = 0; i < w.length; i++) {
+      const ch = w[i];
+      out += ch;
+      const low = ch.toLowerCase();
+      const next = (w[i + 1] || "").toLowerCase();
+      // точка переноса: после гласной перед согласной, по 2+ буквы с краёв
+      if (VOWELS.includes(low) && next && !VOWELS.includes(next) &&
+          i >= 1 && w.length - i - 1 >= 2) {
+        out += "\u00AD";
+      }
+    }
+    return out;
+  });
+}
+
 function normalizeLink(url) {
   try {
     const u = new URL(url);
@@ -151,6 +174,91 @@ const items = ok
   })
   .slice(0, 400);
 
+// Дописываем тексты новостям, у которых лента не дала описания
+// (Lenta отдаёт пустой CDATA, РИА — без тега description):
+// тянем полный текст статьи со страницы, в крайнем случае og:description.
+const TEXT_MAX = 1500; // потолок полного текста статьи в news.json
+
+function extractArticleText(html) {
+  // 1) Сайты с <article>: собираем абзацы <p>
+  const zone = (html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i) || [])[1] || "";
+  let ps = [...zone.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+    .map((m) => stripHtml(m[1], 1e9))
+    .filter((p) => p.length > 40);
+  // 2) РИА: абзацы лежат в div.article__block[data-type=text] > div.article__text
+  if (!ps.length) {
+    ps = [...html.matchAll(/<div class="article__block" data-type="text">\s*<div class="article__text">([\s\S]*?)<\/div>\s*<\/div>/g)]
+      .map((m) => stripHtml(m[1], 1e9))
+      .filter((p) => p.length > 40);
+  }
+  // 3) Остальные (Ведомости и т.п.): все <p> страницы — с более строгим
+  //    порогом, чтобы не зацепить служебные абзацы
+  if (!ps.length) {
+    ps = [...html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)]
+      .map((m) => stripHtml(m[1], 1e9))
+      .filter((p) => p.length > 60);
+  }
+  return ps.join(" ");
+}
+
+function extractPageDescription(html) {
+  const og = html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
+  const og2 = html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i);
+  const md = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+  const md2 = html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i);
+  return og || og2 || md || md2 ? (og || og2 || md || md2)[1] : "";
+}
+
+async function fetchPageText(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const resp = await fetch(url, {
+      signal: ctrl.signal,
+      redirect: "follow",
+      headers: { "User-Agent": UA, "Accept": "text/html,*/*" }
+    });
+    if (!resp.ok) return "";
+    const html = await resp.text();
+    const full = extractArticleText(html);
+    if (full.length > 40) return stripHtml(full, TEXT_MAX);
+    const desc = decodeEntities(extractPageDescription(html));
+    return desc ? stripHtml(desc, 600) : "";
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fillMissingDescriptions(items) {
+  // Пустое описание или заглушка («Подробности читайте на …») — качаем текст
+  const STUB = /^Подробност/i;
+  const need = items.filter((it) => !it.de || it.de.length < 40 || STUB.test(it.de));
+  if (!need.length) return 0;
+  let filled = 0;
+  const QUEUE = 10; // параллельных загрузок страниц
+  let cursor = 0;
+  async function worker() {
+    while (cursor < need.length) {
+      const it = need[cursor++];
+      const text = await fetchPageText(it.n);
+      // перезаписываем только если добыли больше, чем было
+      if (text && text.length > it.de.length) { it.de = text; filled++; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(QUEUE, need.length) }, worker));
+  return filled;
+}
+
+const filled = await fillMissingDescriptions(items);
+
+// Мягкие переносы в заголовках и текстах — для красивой выключки
+for (const it of items) {
+  it.t = addSoftHyphens(it.t);
+  if (it.de) it.de = addSoftHyphens(it.de);
+}
+
 const doc = { fetchedAt: Date.now(), items };
 const outPath = join(root, "data", "news.json");
 mkdirSync(dirname(outPath), { recursive: true });
@@ -158,6 +266,6 @@ writeFileSync(outPath, JSON.stringify(doc));
 
 console.log(
   "OK: " + items.length + " новостей от " + (FEEDS.length - failed.length) + " из " + FEEDS.length +
-  " лент; " + outPath
+  " лент; описаний дописано со страниц: " + filled + "; " + outPath
 );
 if (failed.length) console.log("Не удалось: " + failed.join("; "));

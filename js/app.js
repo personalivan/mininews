@@ -15,10 +15,10 @@
   var DAY_MS = 24 * 60 * 60 * 1000;
   var DEFAULT_KEEP_DAYS = 7;
   var MAX_KEEP_DAYS = 14;
-  var STALE_MS = 10 * 60 * 1000;       // порог «устаревшей» сводки для статуса
+  var STALE_MS = 5 * 60 * 1000;        // порог «устаревшей» сводки для статуса
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
-  var APP_VERSION = "1.32";            // синхронно с versions.md и sw.js
+  var APP_VERSION = "1.33";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -86,7 +86,8 @@
   // Дубли по названию: приводим заголовок к общей форме и оставляем первый
   // (в отсортированном списке первый — самый свежий)
   function normTitle(t) {
-    return String(t).toLowerCase().replace(/\s+/g, " ").trim();
+    // \u00AD — мягкий перенос из сборщика: на дубликаты влиять не должен
+    return String(t).toLowerCase().replace(/\u00AD/g, "").replace(/\s+/g, " ").trim();
   }
 
   function dedupeByTitle(items) {
@@ -96,7 +97,7 @@
       var key = normTitle(items[i].t);
       if (!key) continue;
       if (seen[key] !== undefined) {
-        // Считаем повторы — это признак «топа дня»
+        // Считаем повторы — это признак «горячей» новости
         var kept = seen[key] === true ? null : seen[key];
         if (kept) kept.dc = (kept.dc || 0) + 1;
         continue;
@@ -162,7 +163,7 @@
 
   // ── Единственный канал: data/news.json из репозитория (тот же origin) ─
   // Его собирает GitHub Actions (tools/build-news.mjs) по расписанию
-  // (каждые 10 минут). Запускать Actions прямо с клиента нельзя — нужен
+  // (каждые 5 минут). Запускать Actions прямо с клиента нельзя — нужен
   // секретный токен с правом записи в репозиторий, поэтому кнопка
   // «Обновить» перечитывает уже собранную сводку.
   var NEWS_JSON = "./data/news.json";
@@ -386,17 +387,35 @@
   var detailState = { items: [], token: 0, articles: {}, pending: {}, cur: 0 };
   var swipeStart = null;
 
+  // Стабильный цветовой оттенок источника — из имени (как в Google News:
+  // источник узнаётся по цветной метке, а не читается)
+  function srcHue(name) {
+    var h = 0;
+    for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360;
+    return h;
+  }
+
+  var FLAME_SVG = '<svg class="hot-ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+    '<path d="M12 2c.5 3-.8 4.6-2.2 6.1C8.3 9.7 7 11.3 7 14a5 5 0 0 0 10 0c0-1.2-.3-2.2-.8-3.2-.5 1-1.2 1.7-2.2 2.2.4-2.6-.2-5-2-11z"/></svg>';
+
+  function hotBadge() {
+    return '<span class="hot-badge" title="Горячая новость — встречается в нескольких лентах">' + FLAME_SVG + '</span>';
+  }
+
   function cardHtml(item, i) {
     // Блок картинки рисуем всегда — без неё ставим плейсхолдер,
-    // чтобы карточки в ряду не «прыгали» по верстке
+    // чтобы карточки в ряду не «прыгали» по верстке.
+    // img-loaded гасит shimmer-скелетон после загрузки (onload/onerror)
     var img = item.im
       ? '<div class="card-img"><img loading="lazy" src="' + esc(item.im) + '" alt="" ' +
-        'onerror="this.remove();this.parentNode.classList.add(\'card-img--empty\')"></div>'
-      : '<div class="card-img card-img--empty"></div>';
+        'onload="this.parentNode.classList.add(\'img-loaded\')" ' +
+        'onerror="this.parentNode.classList.add(\'img-loaded\',\'card-img--empty\');this.remove()"></div>'
+      : '<div class="card-img card-img--empty img-loaded"></div>';
     // Описание под заголовком не показываем — только источник, время и заголовок
     return '<article class="card' + (item.dc ? ' card--top' : '') + '" data-i="' + i + '">' + img +
       '<div class="card-body">' +
-        '<div class="card-meta"><span class="card-src">' + esc(item.s) + '</span>' +
+        '<div class="card-meta" style="--src-h:' + srcHue(item.s) + '"><span class="card-src">' + esc(item.s) + '</span>' +
+        (item.dc ? hotBadge() : '') +
         '<span class="card-time">' + relTime(item.d) + '</span></div>' +
         '<h2 class="card-title">' + esc(item.t) + '</h2>' +
       '</div></article>';
@@ -410,11 +429,13 @@
   function rowHtml(item, i) {
     var img = item.im
       ? '<div class="row-img"><img loading="lazy" src="' + esc(item.im) + '" alt="" ' +
-        'onerror="this.remove();this.parentNode.classList.add(\'row-img--empty\')"></div>'
-      : '<div class="row-img row-img--empty"></div>';
+        'onload="this.parentNode.classList.add(\'img-loaded\')" ' +
+        'onerror="this.parentNode.classList.add(\'img-loaded\',\'row-img--empty\');this.remove()"></div>'
+      : '<div class="row-img row-img--empty img-loaded"></div>';
     return '<article class="row' + (item.dc ? ' row--top' : '') + '" data-i="' + i + '">' +
       '<div class="row-body">' +
-        '<div class="card-meta"><span class="card-src">' + esc(item.s) + '</span>' +
+        '<div class="card-meta" style="--src-h:' + srcHue(item.s) + '"><span class="card-src">' + esc(item.s) + '</span>' +
+        (item.dc ? hotBadge() : '') +
         '<span class="card-time">' + relTime(item.d) + '</span></div>' +
         '<h2 class="row-title">' + esc(item.t) + '</h2>' +
       '</div>' + img + '</article>';
@@ -471,6 +492,9 @@
     var items = state.items.filter(function (it) {
       return (it.k || ["main"]).indexOf(catId) !== -1 && srcMap[it.s] !== false && inDayRange(it.d || 0, state.day);
     }).sort(function (a, b) { return b.d - a.d; }).slice(0, MAX_ITEMS_PER_CATEGORY);
+    // Горячие новости (встретились в нескольких лентах) — первыми;
+    // сорт стабильный, внутри горячих порядок по времени сохраняется
+    items.sort(function (a, b) { return (b.dc ? 1 : 0) - (a.dc ? 1 : 0); });
     detailState.items = items;
     if (!items.length) {
       if (!state.items.length && !state.fetchedAt) {
@@ -520,7 +544,10 @@
     var token = ++detailState.token;
     var img = document.getElementById("detail-img");
     img.classList.toggle("hidden", !it.im);
-    img.innerHTML = it.im ? '<img src="' + esc(it.im) + '" alt="" onerror="this.parentNode.classList.add(\'hidden\')">' : "";
+    // noimg: без картинки строка «источник · время» уезжает под кнопку
+    // закрытия — ей нужен запас справа; с картинкой крестик лежит на фото
+    elDetail.classList.toggle("noimg", !it.im);
+    img.innerHTML = it.im ? '<img src="' + esc(it.im) + '" alt="" onerror="this.parentNode.classList.add(\'hidden\');document.getElementById(\'detail\').classList.add(\'noimg\')">' : "";
     document.getElementById("detail-src").textContent = it.s;
     document.getElementById("detail-time").textContent = relTime(it.d);
     document.getElementById("detail-title").textContent = it.t;
@@ -615,7 +642,7 @@
   var elCompactToggle = document.getElementById("compact-toggle");
   var elSetVersion = document.getElementById("set-version");
 
-  elSetVersion.textContent = "МиниСводки · версия " + APP_VERSION;
+  elSetVersion.textContent = "MiniNews · версия " + APP_VERSION;
 
   // ── Источники: какие ленты качать и показывать ────────────────────────
   function enabledSources() {

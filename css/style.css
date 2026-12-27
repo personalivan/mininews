@@ -13,6 +13,9 @@
   --chip-bg: #efefef;
   --chip-text: #333333;
   --divider: rgba(0, 0, 0, 0.08);
+  --line: #e9e9eb;              /* тонкая рамка карточек */
+  --shimmer: rgba(255, 255, 255, 0.55); /* блик скелетона на картинке */
+  --hot: #ff6a13;               /* горячая новость: огонёк и рамка */
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.06);
   --img-bg: #e9e9e9;
   --toast-bg: #111111;
@@ -31,6 +34,9 @@ html[data-theme="dark"] {
   --chip-bg: #26262a;
   --chip-text: #d5d5d7;
   --divider: rgba(255, 255, 255, 0.10);
+  --line: #2e2e32;
+  --shimmer: rgba(255, 255, 255, 0.07);
+  --hot: #ff8a3c;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.35);
   --img-bg: #2a2a2e;
   --toast-bg: #f1f1f1;
@@ -125,6 +131,14 @@ html[data-theme="dark"] .ic-sun { display: block; }
   min-width: 0;
 }
 
+/* Фильтр источников — шире остальных: у него самые длинные
+   подписи («Все источники», «Коммерсантъ»); период — уже */
+/* Пропорции подобраны под самые длинные подписи фильтров
+   («Технологии», «Все источники», «Сегодня») — ни одна не обрезается */
+#dd-cat { flex: 1.2 1 0; }
+#dd-src { flex: 1.4 1 0; }
+#dd-day { flex: 1 1 0; }
+
 .dd-btn {
   width: 100%;
   display: flex;
@@ -138,7 +152,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   font-size: 13.5px;
   font-weight: 650;
   font-family: inherit;
-  padding: 11px 12px 11px 13px;
+  padding: 11px 8px 11px 10px;
   cursor: pointer;
   outline: none;
   transition: background 0.15s, color 0.15s;
@@ -262,6 +276,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   flex-direction: column;
   margin: 0;
   background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 18px;
   overflow: hidden;
   cursor: pointer;
@@ -269,11 +284,12 @@ html[data-theme="dark"] .ic-sun { display: block; }
   transition: transform 0.12s;
 }
 
-.card:active { transform: scale(0.98); }
+.card:active { transform: scale(0.98); filter: brightness(0.97); }
 
 .card-img {
+  position: relative;
   width: 100%;
-  height: 120px;
+  aspect-ratio: 16 / 9; /* пропорция превью как в Google News — тянется с колонкой */
   flex: 0 0 auto;
   background: var(--img-bg);
   overflow: hidden;
@@ -287,6 +303,24 @@ html[data-theme="dark"] .ic-sun { display: block; }
 }
 
 .card-img.hidden { display: none; }
+
+/* Скелетон: бегущий блик, пока картинка не загрузилась
+   (класс img-loaded ставит onload на <img>) */
+.card-img::after,
+.row-img::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, var(--shimmer) 50%, transparent 70%);
+  animation: shimmer 1.5s infinite;
+}
+
+.img-loaded::after { display: none; }
+
+@keyframes shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
 
 /* Плейсхолдер вместо отсутствующей картинки — фиксированная верстка карточек */
 .card-img--empty {
@@ -304,7 +338,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
 }
 
 .card-body {
-  padding: 10px 12px 12px;
+  padding: 10px; /* чуть уже поля — текстовая колонка шире, меньше пустот */
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -352,8 +386,9 @@ html[data-theme="dark"] .ic-sun { display: block; }
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
-  opacity: 0.85;
+  /* Свой цвет у каждого источника (hue считается в app.js по имени) —
+     так источник узнаётся с первого взгляда, как в Google News */
+  background: hsl(var(--src-h, 214), 58%, 46%);
 }
 
 .card-title {
@@ -361,7 +396,16 @@ html[data-theme="dark"] .ic-sun { display: block; }
   font-size: 14px;
   line-height: 1.32;
   font-weight: 650;
-  text-align: justify; /* текст новости по ширине */
+  /* Выключка теперь уместна: сборщик вставляет мягкие переносы (U+00AD),
+     поэтому строки заполняются без больших дыр. text-wrap: pretty — не
+     оставлять в последней строке одно-два «висячих» слова (Chromium 117+
+     / Safari 17.5+; кто не умеет — игнорирует) */
+  text-align: justify;
+  text-justify: inter-word;
+  text-wrap: pretty;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -381,9 +425,10 @@ html[data-theme="dark"] .ic-sun { display: block; }
 .row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px; /* отступ текста от картинки */
   padding: 10px 12px;
   background: var(--card);
+  border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
   cursor: pointer;
@@ -391,7 +436,7 @@ html[data-theme="dark"] .ic-sun { display: block; }
   transition: transform 0.12s;
 }
 
-.row:active { transform: scale(0.99); }
+.row:active { transform: scale(0.99); filter: brightness(0.97); }
 
 .row-body {
   flex: 1 1 auto;
@@ -408,7 +453,13 @@ html[data-theme="dark"] .ic-sun { display: block; }
   font-size: 14px;
   line-height: 1.3;
   font-weight: 600;
-  text-align: justify; /* текст новости по ширине */
+  /* Как в карточке: выключка + мягкие переносы из сборщика */
+  text-align: justify;
+  text-justify: inter-word;
+  text-wrap: pretty;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  overflow-wrap: break-word;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -416,8 +467,9 @@ html[data-theme="dark"] .ic-sun { display: block; }
 }
 
 .row-img {
-  width: 92px;
-  height: 64px;
+  position: relative;
+  width: 78px; /* уже: текстовая колонка шире — меньше пустот при justify */
+  height: 58px;
   flex: 0 0 auto;
   align-self: center;
   border-radius: 10px;
@@ -446,15 +498,28 @@ html[data-theme="dark"] .ic-sun { display: block; }
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='8.5' cy='8.5' r='1.5'/%3E%3Cpath d='M21 15l-5-5L5 21'/%3E%3C/svg%3E") no-repeat center / contain;
 }
 
-/* Подсветка «топа дня»: новость встречается в нескольких лентах */
+/* Горячая новость — встретилась в нескольких лентах: тёплая рамка,
+   идёт первой в списке, во мете — огонёк */
 .card--top {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--hot);
   outline-offset: -2px;
 }
 
 .row--top {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--hot);
   outline-offset: -2px;
+}
+
+.hot-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--hot);
+}
+
+.hot-ic {
+  width: 13px;
+  height: 13px;
 }
 
 /* ── Просмотр новости (sheet, без ухода с сайта) ───────── */
@@ -530,14 +595,28 @@ html[data-theme="dark"] .ic-sun { display: block; }
   display: flex;
   gap: 10px;
   align-items: center;
+  /* Время прижато к правому краю — ровно по границе заголовка */
+  justify-content: space-between;
   font-size: 13px;
   color: var(--muted);
   margin-bottom: 8px;
 }
 
+/* Без картинки строка оказывается под кнопкой закрытия —
+   добавляем запас справа, чтобы время не заезжало под крестик.
+   Строка «источник · время» остаётся наверху, а отступ по высоте
+   от кружка (10..50px от верха шторки) получает только заголовок */
+.detail.noimg .detail-meta { padding-right: 56px; }
+.detail.noimg .detail-title { margin-top: 30px; }
+
 .detail-src {
   font-weight: 700;
   color: var(--primary);
+}
+
+.detail-meta span:last-child {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .detail-title {
@@ -546,6 +625,12 @@ html[data-theme="dark"] .ic-sun { display: block; }
   line-height: 1.25;
   font-weight: 750;
   letter-spacing: -0.3px;
+  /* Как текст статьи: по ширине, с переносами; pretty убирает висячие слова */
+  text-align: justify;
+  text-justify: inter-word;
+  text-wrap: pretty;
+  hyphens: auto;
+  -webkit-hyphens: auto;
 }
 
 .detail-desc {
@@ -554,6 +639,14 @@ html[data-theme="dark"] .ic-sun { display: block; }
   line-height: 1.55;
   color: var(--text);
   opacity: 0.9;
+  /* Читательский вид: по ширине, с абзацным отступом и переносами —
+     колонка широкая, пустот между словами почти не остаётся */
+  text-align: justify;
+  text-justify: inter-word;
+  text-wrap: pretty;
+  text-indent: 1.2em;
+  hyphens: auto;
+  -webkit-hyphens: auto;
 }
 
 /* Текст статьи, загруженный прямо в приложение */
@@ -565,7 +658,17 @@ html[data-theme="dark"] .ic-sun { display: block; }
   line-height: 1.6;
   color: var(--text);
   opacity: 0.92;
+  /* Книжная вёрстка: по ширине с переносами и абзацным отступом */
+  text-align: justify;
+  text-justify: inter-word;
+  text-wrap: pretty;
+  text-indent: 1.2em;
+  hyphens: auto;
+  -webkit-hyphens: auto;
 }
+
+/* Абзацный отступ не нужен у первого абзаца сразу после заголовка */
+.detail-text p:first-child { text-indent: 0; }
 
 .detail-state {
   margin-top: 6px;
