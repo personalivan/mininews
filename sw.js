@@ -1,7 +1,7 @@
 // Service Worker «MiniNews». Версия кэша поднимается вручную при каждом релизе.
 "use strict";
 
-var CACHE = "mininews-v29";
+var CACHE = "mininews-v30";
 var RUNTIME = "mininews-runtime-v1";
 
 var PRECACHE = [
@@ -9,7 +9,6 @@ var PRECACHE = [
   "./index.html",
   "./css/style.css",
   "./js/feeds.js",
-  "./js/firebase-config.js",
   "./js/app.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",

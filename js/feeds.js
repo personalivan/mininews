@@ -13,16 +13,9 @@ var FEEDS = [
   { name: "RT на русском", url: "https://russian.rt.com/rss" }
 ];
 
-// Основной канал доставки RSS — rss2json: конвертирует RSS в JSON и отдаёт
-// с CORS-заголовками (проверено 27.12: жив, отдаёт до 30 новостей на ленту).
-// XML-прокси — резерв: rss2json может лимитировать частоту (429).
-// Порядок = приоритет; индекс успешного запоминается в localStorage.
-var PROXIES = [
-  { name: "allorigins", build: function (u) { return "https://api.allorigins.win/raw?url=" + encodeURIComponent(u); } },
-  { name: "codetabs",   build: function (u) { return "https://api.codetabs.com/v1/proxy?quest=" + encodeURIComponent(u); } }
-];
-
-// rss2json: ?count=30&rss_url=<закодированный URL ленты>
+// Единственный канал доставки RSS — rss2json: конвертирует RSS в JSON
+// и отдаёт с CORS-заголовками (проверено 27.12: жив, до 30 новостей на ленту).
+// Резервные XML-прокси и общий облачный кэш Firebase удалены.
 var RSS2JSON = "https://api.rss2json.com/v1/api.json?count=30&rss_url=";
 
 // Категории приложения. match — подстроки (lowercase) для тега <category>

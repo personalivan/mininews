@@ -1,15 +1,12 @@
 // MiniNews — весь код приложения.
-// Поток: при открытии рисуем кэш из localStorage, затем тянем общий облачный
-// кэш из Firestore (ms-news/latest); если он не свежий — грузим RSS через
-// цепочку CORS-прокси, парсим XML, категоризируем и делимся результатом
-// с облаком (кто первый успешно скачал — тот и записал).
+// Поток: при открытии рисуем кэш из localStorage; если он не свежий —
+// грузим RSS через rss2json, категоризируем и показываем.
 
 "use strict";
 
 (function () {
   // ── Константы ──────────────────────────────────────────────────────────
   var STORAGE_CACHE = "ms-cache-v1";   // { fetchedAt, items: [...] }
-  var STORAGE_PROXY = "ms-proxy";      // индекс последнего рабочего прокси
   var STORAGE_THEME = "ms-theme";      // "light" | "dark"
   var STORAGE_AUTO = "ms-auto";        // период автообновления, секунды (0 = выкл)
   var STORAGE_SRC = "ms-src";          // включённые источники: список имён из FEEDS
@@ -23,7 +20,7 @@
   var FETCH_TIMEOUT_MS = 15000;
   var MAX_ITEMS_PER_FEED = 120;
   var MAX_ITEMS_PER_CATEGORY = 150;
-  var APP_VERSION = "1.28";            // синхронно с versions.md и sw.js
+  var APP_VERSION = "1.29";            // синхронно с versions.md и sw.js
 
   // ── DOM ────────────────────────────────────────────────────────────────
   var elList = document.getElementById("list");
@@ -165,48 +162,17 @@
     return d.toLocaleDateString("ru-RU", opts);
   }
 
-  // ── Загрузка RSS через прокси-цепочку ─────────────────────────────────
-  function savedProxyIndex() {
-    var i = storageGet(STORAGE_PROXY, 0);
-    return (typeof i === "number" && i >= 0 && i < PROXIES.length) ? i : 0;
-  }
-
-  function fetchWithTimeout(url) {
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, FETCH_TIMEOUT_MS);
-    return fetch(url, { signal: ctrl.signal }).finally(function () { clearTimeout(timer); });
-  }
-
-  function fetchText(feedUrl, startIdx) {
-    var order = [];
-    for (var k = 0; k < PROXIES.length; k++) order.push((startIdx + k) % PROXIES.length);
-    return order.reduce(function (chain, idx) {
-      return chain.catch(function () {
-        return fetchText_timeout(PROXIES[idx].build(feedUrl)).then(function (text) {
-          storageSet(STORAGE_PROXY, idx); // запоминаем рабочий
-          return text;
-        });
-      });
-    }, Promise.reject(new Error("start")));
-  }
-
-  function fetchText_timeout(url) {
-    return fetchWithTimeout(url).then(function (resp) {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.text();
-    });
-  }
-
+  // ── Загрузка RSS через rss2json (единственный канал) ──────────────────
   function delay(ms) {
     return new Promise(function (res) { setTimeout(res, ms); });
   }
 
   // rss2json с повторами: на 429 (лимит частоты) ждём подольше —
   // 5 с, затем 10 с; после трёх неудач лента пропускается
-  function fetchViaJson(feedUrl, attempts) {
+  function fetchViaJson(feedUrl, attempts, feedName) {
     var left = attempts === undefined ? 3 : attempts;
     return fetchText_timeout(RSS2JSON + encodeURIComponent(feedUrl))
-      .then(function (json) { return parseRss2Json(json); })
+      .then(function (json) { return parseRss2Json(json, feedName); })
       .catch(function (e) {
         if (left <= 0) return [];
         var wait = /429/.test(String(e && e.message)) ? (left === 3 ? 5000 : 10000) : 2000;
@@ -214,129 +180,14 @@
       });
   }
 
-  function withTimeout(promise, ms) {
-    return Promise.race([
-      promise,
-      new Promise(function (_, reject) { setTimeout(function () { reject(new Error("timeout")); }, ms); })
-    ]);
-  }
-
-  // ── Firebase: общий облачный кэш (Firestore ms-news/latest) ───────────
-  // Любой клиент, которому удалось скачать RSS через прокси, кладёт результат
-  // в общий документ; остальные читают оттуда — им прокси не нужны вовсе.
-  var FS_DOC = "ms-news/latest";
-  var FB_TIMEOUT_MS = 10000;
-  var fb = { app: null, db: null, ok: false };
-
-  function fbInit() {
-    if (fb.ok) return Promise.resolve(fb);
-    if (typeof firebase === "undefined" || typeof FIREBASE_CONFIG === "undefined") {
-      return Promise.reject(new Error("no firebase"));
-    }
-    if (!fb.app) {
-      fb.app = firebase.initializeApp(FIREBASE_CONFIG);
-      fb.db = firebase.firestore();
-    }
-    return firebase.auth().signInAnonymously().then(function () {
-      fb.ok = true;
-      return fb;
-    }).catch(function (e) {
-      fb.ok = false;
-      throw e;
-    });
-  }
-
-  // Чтение — прямым REST-запросом: правила разрешают read без авторизации,
-  // а SDK-канал (анонимный вход + WebChannel) в некоторых сетях зависает,
-  // из-за чего приложение ошибочно считало, что сети нет. Пишем по-прежнему через SDK.
-  function fsVal(v) {
-    if (!v) return null;
-    if (v.stringValue !== undefined) return v.stringValue;
-    if (v.integerValue !== undefined) return parseInt(v.integerValue, 10);
-    if (v.doubleValue !== undefined) return v.doubleValue;
-    if (v.booleanValue !== undefined) return v.booleanValue;
-    if (v.nullValue !== undefined) return null;
-    if (v.arrayValue) return (v.arrayValue.values || []).map(fsVal);
-    if (v.mapValue) {
-      var o = {}, fl = v.mapValue.fields || {};
-      for (var k in fl) o[k] = fsVal(fl[k]);
-      return o;
-    }
-    return null;
-  }
-
-  function restGetDoc(path) {
-    if (typeof FIREBASE_CONFIG === "undefined") return Promise.reject(new Error("no config"));
-    var url = "https://firestore.googleapis.com/v1/projects/" + FIREBASE_CONFIG.projectId +
-      "/databases/(default)/documents/" + path + "?key=" + FIREBASE_CONFIG.apiKey;
-    return withTimeout(
-      fetch(url).then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      }),
-      FB_TIMEOUT_MS
-    );
-  }
-
-  function fbRead() {
-    return restGetDoc(FS_DOC).then(function (j) {
-      var f = (j && j.fields) || {};
-      var fetchedAt = fsVal(f.fetchedAt) || 0;
-      var items = (f.items && f.items.arrayValue && f.items.arrayValue.values || []).map(fsVal);
-      if (!items.length) return null;
-      return { fetchedAt: fetchedAt, items: items };
-    }).catch(function () { return null; });
-  }
-
-  function fbWrite(items, fetchedAt) {
-    return fbInit().then(function () {
-      var ref = fb.db.doc(FS_DOC);
-      return ref.firestore.runTransaction(function (tx) {
-        return tx.get(ref).then(function (snap) {
-          var cur = snap.exists ? (snap.data().fetchedAt || 0) : 0;
-          if (cur >= fetchedAt) return; // в облаке уже есть такие или более свежие
-          tx.set(ref, { fetchedAt: fetchedAt, items: items.slice(0, 500) });
-        });
+  function fetchText_timeout(url) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, FETCH_TIMEOUT_MS);
+    return fetch(url, { signal: ctrl.signal }).finally(function () { clearTimeout(timer); })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.text();
       });
-    });
-  }
-
-  // Облачный кэш текстов статей: ms-article/{id}, id — «причёсанный» URL.
-  function articleDocId(url) {
-    return url.replace(/^[a-z]+:\/\//i, "").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 180);
-  }
-
-  function fbArticleRead(url) {
-    return restGetDoc("ms-article/" + articleDocId(url)).then(function (j) {
-      var f = (j && j.fields) || {};
-      var text = fsVal(f.text);
-      return (Array.isArray(text) && text.length) ? text : null;
-    }).catch(function () { return null; });
-  }
-
-  function fbArticleWrite(url, paras) {
-    return fbInit().then(function () {
-      return fb.db.doc("ms-article/" + articleDocId(url)).set({
-        url: url,
-        text: paras.slice(0, 100),
-        fetchedAt: Date.now()
-      });
-    });
-  }
-
-  // Подхватить облачные данные, если они не старше локальных
-  // (равный timestamp — те же данные, принимать можно)
-  function adoptCloud(cloud) {
-    if (!cloud || !Array.isArray(cloud.items) || !cloud.items.length) return false;
-    if (state.items.length && (cloud.fetchedAt || 0) < state.fetchedAt) return false;
-    state.items = dedupeByTitle(pruneDays(cloud.items)).map(function (it) {
-      if (!it.k) it.k = classify(it);
-      return it;
-    });
-    state.fetchedAt = cloud.fetchedAt || Date.now();
-    saveCache();
-    render();
-    return true;
   }
 
   // ── Парсинг RSS ───────────────────────────────────────────────────────
@@ -522,50 +373,23 @@
     setStatus(state.fetchedAt ? "Обновляем…" : "Загрузка…");
     showProgressIndeterminate();
 
-    var cloud = null;      // что лежит в общем облачном кэше
-    var fromCloud = false; // свежий облако-кэш уже показан, прокси не нужны
-
-    fbRead()
-      .then(function (d) {
-        cloud = d;
-        // Свежий общий кэш — показываем сразу и никуда больше не ходим
-        if (cloud && cloud.fetchedAt && (Date.now() - cloud.fetchedAt) < STALE_MS && adoptCloud(cloud)) {
-          fromCloud = true;
-        }
-      })
-      .catch(function () { /* облако недоступно — попробуем прокси */ })
-      .then(function () {
-        if (fromCloud) {
-          state.loading = false;
-          btnRefresh.classList.remove("spin");
-          setStatus("Обновлено из облака в " + fmtTime(state.fetchedAt));
-          finishProgress();
-          prefetchArticles(state.items);
-          return;
-        }
-        fetchFromProxies(cloud);
-      });
+    fetchFromJson();
   }
 
-  function fetchFromProxies(cloud) {
+  function fetchFromJson() {
     var srcMap = enabledSources();
     var feeds = FEEDS.filter(function (f) { return srcMap[f.name]; });
-    var startIdx = savedProxyIndex();
     var total = feeds.length;
     var done = 0;
     setProgress(0, total);
     var jobs = feeds.map(function (feed, idx) {
-      // Основной путь — rss2json (живой, с CORS); запросы разносим на
-      // 1.2 с, чтобы не упереться в лимит частоты. Резерв — XML-прокси.
+      // Единственный канал — rss2json; запросы разносим на 1.2 с,
+      // чтобы не упереться в лимит частоты (429)
       return delay(idx * 1200)
-        .then(function () { return fetchViaJson(feed.url); })
+        .then(function () { return fetchViaJson(feed.url, undefined, feed.name); })
         .then(function (items) {
-          if (items.length) {
-            for (var j = 0; j < items.length; j++) items[j].s = feed.name;
-            return items;
-          }
-          return fetchText(feed.url, startIdx)
-            .then(function (text) { return parseFeed(text, feed.name); });
+          for (var j = 0; j < items.length; j++) items[j].s = feed.name;
+          return items;
         })
         .catch(function () { return []; }) // упавшая лента не роняет остальные
         .then(function (feedItems) {
@@ -610,21 +434,11 @@
         render();
         setStatus("Обновлено в " + fmtTime(state.fetchedAt));
         finishProgress();
-        // Делимся с облаком — другим клиентам прокси не понадобятся
-        fbWrite(merged, state.fetchedAt).catch(function () { /* не критично */ });
-        prefetchArticles(state.items);
         return;
       }
-      // Прокси не сработали — откат на общий облачный кэш, затем на локальный
+      // rss2json не сработал — откат на локальный кэш
       finishProgress();
-      if (cloud && adoptCloud(cloud)) {
-        // Облако прочиталось — сеть есть, но если оно устарело, говорим прямо
-        var stale = Date.now() - cloud.fetchedAt >= STALE_MS;
-        setStatus(stale
-          ? "Свежих источников нет — новости из облака от " + fmtTime(cloud.fetchedAt)
-          : "Обновлено из облака в " + fmtTime(cloud.fetchedAt));
-        prefetchArticles(state.items);
-      } else if (state.fetchedAt && state.items.length) {
+      if (state.fetchedAt && state.items.length) {
         setStatus("Не удалось обновиться — показан кэш от " + fmtTime(state.fetchedAt));
       } else {
         state.failed = true;
@@ -758,164 +572,16 @@
   var elDetailText = document.getElementById("detail-text");
   var elDetailState = document.getElementById("detail-state");
 
-  // Извлекаем основной текст статьи из HTML страницы источника
-  function parseArticle(htmlText) {
-    var doc = new DOMParser().parseFromString(htmlText, "text/html");
-    var junk = doc.querySelectorAll("script,style,nav,header,footer,aside,form,iframe,noscript");
-    for (var j = 0; j < junk.length; j++) junk[j].remove();
-    var root = doc.querySelector("article") ||
-      doc.querySelector("[itemprop='articleBody']") ||
-      doc.querySelector(".article__body, .article__text, .text-block, .post__text, .l-layout__main, .material__text") ||
-      doc.body;
-    if (!root) return [];
-    var out = [];
-    var ps = root.querySelectorAll("p");
-    for (var i = 0; i < ps.length && out.length < 60; i++) {
-      var t = (ps[i].textContent || "").replace(/\s+/g, " ").trim();
-      if (t.length >= 40) out.push(t); // отсеиваем подписи и рекламу
-    }
-    if (!out.length) {
-      // РИА Новости: абзацы — не <p>, а <div class="article__block" data-type="text">
-      var blocks = doc.querySelectorAll('.article__block[data-type="text"] .article__text');
-      for (var b = 0; b < blocks.length && out.length < 60; b++) {
-        var tb = (blocks[b].textContent || "").replace(/\s+/g, " ").trim();
-        if (tb.length >= 40) out.push(tb);
-      }
-    }
-    return out;
-  }
-
   function setDetailState(html) { elDetailState.innerHTML = html; }
 
-  // ── Фоновая предзагрузка текстов статей ───────────────────────────────
-  // После загрузки ленты сразу качаем тексты первых статей, чтобы при
-  // открытии новости текст был уже на месте. 4 параллельных воркера.
-  var PREFETCH_LIMIT = 60;
-  var PREFETCH_WORKERS = 4;
-
-  // Описание для карточек без него — первый абзац полного текста статьи
-  function descFromParas(p) {
-    var s = String(p || "").replace(/\s+/g, " ").trim();
-    if (s.length > 160) {
-      s = s.slice(0, 160);
-      var sp = s.lastIndexOf(" ");
-      if (sp > 80) s = s.slice(0, sp);
-    }
-    return s;
-  }
-
-  function prefetchArticles(items) {
-    // Сначала качаем тексты карточек без описания (из них соберём описание),
-    // потом остальные — в пределах PREFETCH_LIMIT
-    var todo = [];
-    var rest = [];
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (detailState.articles[it.n] !== undefined || detailState.pending[it.n]) continue;
-      if (!it.de && todo.length < PREFETCH_LIMIT) todo.push(it);
-      else rest.push(it);
-    }
-    for (var j = 0; j < rest.length && todo.length < PREFETCH_LIMIT; j++) todo.push(rest[j]);
-    if (!todo.length) return;
-    var idx = 0;
-    var left = todo.length;
-    var changed = false;
-    function worker() {
-      if (idx >= todo.length) {
-        // Когда все тексты получены — заполняем пустые описания и перерисовываем
-        if (changed) {
-          saveCache();
-          render();
-        }
-        return Promise.resolve();
-      }
-      var it = todo[idx++];
-      detailState.pending[it.n] = true;
-      return fbArticleRead(it.n).catch(function () { return null; }).then(function (paras) {
-        if (paras) {
-          detailState.articles[it.n] = paras;
-          if (paras.length && !it.de) { it.de = descFromParas(paras[0]); changed = true; }
-          return;
-        }
-        return fetchText(it.l, savedProxyIndex()).then(function (html) {
-          var paras = parseArticle(html);
-          detailState.articles[it.n] = paras;
-          if (paras.length) {
-            fbArticleWrite(it.n, paras).catch(function () {});
-            if (!it.de) { it.de = descFromParas(paras[0]); changed = true; }
-          }
-        }).catch(function () {
-          detailState.articles[it.n] = []; // не повторяем попытку в этой сессии
-        });
-      }).then(function () {
-        delete detailState.pending[it.n];
-        left--;
-      }).then(worker);
-    }
-    for (var w = 0; w < PREFETCH_WORKERS; w++) worker();
-  }
+  // Полный текст статей не загружаем: его каналы (XML-прокси и общий
+  // облачный кэш статей) удалены — в шторке показывается описание из RSS.
 
   function showArticle(paras) {
     elDetailText.innerHTML = paras.length
       ? paras.map(function (p) { return "<p>" + esc(p) + "</p>"; }).join("")
       : "";
     setDetailState(paras.length ? "" : "Полный текст недоступен — показано описание.");
-  }
-
-  function loadArticle(item, token) {
-    var dead = function () { return token !== detailState.token; };
-
-    // 1. Уже скачали в этой сессии
-    if (detailState.articles[item.n] !== undefined) {
-      showArticle(detailState.articles[item.n]);
-      return;
-    }
-    // 1а. Текст уже качается фоновой предзагрузкой — ждём её результат
-    if (detailState.pending[item.n]) {
-      setDetailState('<span class="spinner"></span>Загружаем текст…');
-      var waitStart = Date.now();
-      var waiter = setInterval(function () {
-        if (token !== detailState.token) { clearInterval(waiter); return; }
-        if (detailState.articles[item.n] !== undefined) {
-          clearInterval(waiter);
-          showArticle(detailState.articles[item.n]);
-          return;
-        }
-        if (!detailState.pending[item.n] || Date.now() - waitStart > 60000) {
-          clearInterval(waiter);
-          tryProxies();
-        }
-      }, 400);
-      return;
-    }
-    // 2. Общий облачный кэш статей (работает даже там, где прокси заблокированы)
-    fbArticleRead(item.n).then(function (paras) {
-      if (dead()) return;
-      if (paras) {
-        detailState.articles[item.n] = paras;
-        showArticle(paras);
-        return;
-      }
-      tryProxies();
-    }).catch(function () {
-      if (!dead()) tryProxies();
-    });
-
-    // 3. Скачиваем сами и делимся с облаком
-    function tryProxies() {
-      setDetailState('<span class="spinner"></span>Загружаем текст…');
-      fetchText(item.l, savedProxyIndex()).then(function (html) {
-        if (dead()) return;
-        var paras = parseArticle(html);
-        detailState.articles[item.n] = paras;
-        showArticle(paras);
-        if (paras.length) fbArticleWrite(item.n, paras).catch(function () {});
-      }).catch(function () {
-        if (dead()) return;
-        detailState.articles[item.n] = [];
-        setDetailState("Полный текст недоступен — показано описание.");
-      });
-    }
   }
 
   function openDetail(i) {
@@ -933,7 +599,6 @@
     elDetailText.innerHTML = "";
     elDetail.hidden = false;
     document.body.classList.add("locked");
-    loadArticle(it, token);
   }
 
   function closeDetail() {
@@ -1378,7 +1043,6 @@
   if (hadCache) {
     render();
     setStatus("Обновлено " + relTime(state.fetchedAt || 0));
-    prefetchArticles(state.items);
   }
 
   var stale = !hadCache || !state.fetchedAt || (Date.now() - state.fetchedAt) > STALE_MS;
